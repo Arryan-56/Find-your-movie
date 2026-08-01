@@ -137,8 +137,8 @@ find-your-movie/
   
 ## Screenshots
 
-![Filter UI](Screenshot 2026-07-31 084131.png)
-![Search results](Screenshot 2026-07-31 084313.png)
+![Filter UI](filter.png)
+![Search results](result.png)
 ## Future Improvements
 
 - Local response caching (e.g. `requests-cache`) to cut repeated API calls
