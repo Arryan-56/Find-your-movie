@@ -1,133 +1,143 @@
-# Movie Recommender System
+# Find Your Movie
 
-A movie recommendation engine built on the MovieLens dataset, implementing two
-classic collaborative filtering approaches — **item-based collaborative
-filtering** and **SVD matrix factorization** — with a Streamlit demo app for
-interactive testing.
+A live movie discovery app. Set filters (genre, minimum rating, release
+year range, number of results) or describe a mood, scene, or plot idea in
+plain text — get real movies, matched live from TMDB and IMDb. No static
+dataset, so results are always current.
 
 ## Problem
 
-Given a user's past ratings, predict which movies they're likely to enjoy next.
-This is a core recommender systems problem tackled two ways here:
+Most recommender projects rely on a fixed, aging dataset (like MovieLens).
+This project solves a different problem: **on-demand discovery** — "I'm in
+this mood, I want something like this, what should I watch right now?" —
+using live movie metadata instead.
 
-1. **"Movies like this movie"** — item-based CF, using rating patterns to find
-   movies similar to one the user already likes.
-2. **"Movies this user will like"** — SVD matrix factorization, learning latent
-   taste factors from the full user-item ratings matrix to predict ratings for
-   unseen movies.
+## How it works
 
-## Dataset
+1. **Filters** (primary interface): genre, minimum IMDb rating, release
+   year range, number of results
+2. **Free-text description** (optional): e.g. "jungle setting survival,"
+   "time travel twist ending," "movie with Tom Hanks"
+   - The query is split into meaningful words (filler words like "a,"
+     "the," "movie" are dropped) and each is checked against TMDB's
+     keyword database
+   - A direct title/text search also runs, to catch actor names and exact
+     titles
+   - All matches are combined into one candidate pool
+3. **Ranking**: candidates are scored using a blend of:
+   - 65% TF-IDF cosine similarity (how well the movie's plot matches your
+     description)
+   - 20% popularity (vote count)
+   - 15% quality (average rating)
 
-[MovieLens ml-latest-small](https://grouplens.org/datasets/movielens/)
+   This blend matters — pure text similarity alone would let an obscure
+   movie win just for repeating a keyword literally (e.g. a 1930s cartoon
+   titled "Jungle" beating a real jungle-survival movie). Blending in
+   popularity and quality keeps results relevant *and* legitimate.
+4. **Real IMDb ratings**: only the top-ranked shortlist gets enriched with
+   real IMDb ratings (via OMDb), fetched in parallel for speed, since
+   enriching the full candidate pool sequentially was the main performance
+   bottleneck during development.
+5. **Real "where to watch"**: clicking a movie fetches real streaming/
+   rental availability (TMDB's watch-provider data, powered by JustWatch).
 
-- 610 users
-- 9,724 movies
-- 100,836 ratings (scale: 0.5–5.0)
-- Sparsity: 98.3%
+## APIs used
 
-## Approach
+- **[TMDB API](https://www.themoviedb.org/documentation/api)** — genres,
+  Discover, Search, Keyword Search, movie details, watch providers, popular
+  movies
+- **[OMDb API](http://www.omdbapi.com/)** — real IMDb ratings, via each
+  movie's IMDb ID
 
-### 1. Exploratory Data Analysis (`eda.py`)
-- Rating distribution, sparsity, missing values, duplicates
-- Ratings-per-user and ratings-per-movie distributions (long-tail check)
-- Genre breakdown
-- Builds and saves the user-item ratings matrix
+Both free for this scale of use.
 
-### 2. Item-Based Collaborative Filtering (`collaborative.py`)
-- Computes cosine similarity between movies based on user rating patterns
-- `get_similar_movies(title, n)` — returns top-N movies similar to a given title
-- `recommend_for_user(user_id, n, min_ratings=20)` — weighted recommendations
-  based on a user's rating history
-- **Cold-start fix:** candidate movies must have ≥20 ratings in the dataset,
-  otherwise similarity scores are unreliable (a movie with 1–2 raters can
-  trivially show similarity of 1.0 to other rarely-rated movies)
+## Architecture
 
-### 3. SVD Matrix Factorization (`svd_model.py`)
-- Trained using the `surprise` library's SVD implementation
-- 80/20 train/test split (`random_state=42`)
-- Learns latent factors for users and movies to predict ratings directly
-- `get_top_n_recommendations(user_id, n)` — top-N predicted-rating recommendations
-
-### 4. Evaluation (`evaluate.py`)
-- Compares both models on the same held-out test users
-- Metrics: RMSE, MAE (SVD only, since item-based CF doesn't predict exact
-  ratings the same way), and Precision@K / Recall@K (both models, k=5 and k=10)
-- "Relevant" = rating ≥ 4.0 in the test set
-
-### 5. Streamlit Demo (`app.py`)
-- Interactive UI to switch between Item-Based CF and SVD
-- Pick a movie → see similar movies (CF), or pick a user ID → see personalized
-  predictions (SVD)
-- Same cold-start filtering applied so results are always trustworthy
-
-## Results
-
-| Model         | RMSE   | MAE    | P@5    | R@5    | P@10   | R@10   |
-|---------------|--------|--------|--------|--------|--------|--------|
-| Item-Based CF | –      | –      | 0.0340 | 0.0130 | 0.0260 | 0.0191 |
-| SVD           | 0.8807 | 0.6766 | 0.0500 | 0.0120 | 0.0380 | 0.0178 |
-
-**Key findings:**
-- SVD outperforms item-based CF on precision at both k=5 and k=10, meaning a
-  higher share of its top recommendations match movies users actually rated
-  highly.
-- Recall is comparable between the two models.
-- This matches expectations: with 98.3% sparsity, matrix factorization
-  generalizes better than neighborhood-based CF, since it learns latent taste
-  factors rather than relying on direct co-rating overlap between items.
-- Precision/recall values in the 0.02–0.05 range are consistent with published
-  benchmarks on this dataset size — top-N evaluation is a strict test, since
-  most users only have a handful of "liked" movies in their held-out test slice.
-- The two models surface qualitatively different recommendations: item-based CF
-  leans toward popular mainstream titles, while SVD picked up on more nuanced
-  taste patterns (e.g. classic/arthouse films for certain users), showing the
-  value of latent-factor models for personalization.
-
-## How to Run
-
-```bash
-# Install dependencies
-pip install pandas numpy matplotlib seaborn scikit-surprise streamlit
-
-# Place MovieLens ml-latest-small files in data/ratings.csv and data/movies.csv
-
-# Run pipeline in order
-python eda.py
-python collaborative.py
-python svd_model.py
-python evaluate.py
-
-# Launch interactive demo
-streamlit run app.py
+```
+Browser (Streamlit page embedding a React/HTML frontend)
+        │
+        ▼
+Flask API (api_server.py) — localhost:5001
+        │
+        ▼
+content_search.py (ranking logic) + api_client.py (TMDB/OMDb calls)
+        │
+        ▼
+TMDB API + OMDb API (live internet data)
 ```
 
 ## Project Structure
 
 ```
-movie-recommender/
-├── data/
-│   ├── ratings.csv
-│   └── movies.csv
-├── eda.py
-├── collaborative.py
-├── svd_model.py
-├── evaluate.py
-├── app.py
-├── user_item_matrix.pkl      # generated
-├── item_similarity.pkl       # generated
-├── svd_model.pkl             # generated
-├── eda_overview.png          # generated
+find-your-movie/
+├── api_client.py       # TMDB + OMDb API wrappers
+├── content_search.py   # candidate pool building + TF-IDF ranking
+├── api_server.py       # Flask API bridging frontend to backend logic
+├── app.py              # Streamlit page embedding the React frontend
+├── requirements.txt
+├── run_app.bat          # one-click launcher (starts both servers)
+├── .gitignore
 └── README.md
 ```
 
-## Tech Stack
+## Setup
 
-Python, pandas, numpy, scikit-learn, scikit-surprise, matplotlib, seaborn,
-Streamlit
+1. Get a free [TMDB API key](https://www.themoviedb.org/settings/api)
+2. Get a free [OMDb API key](http://www.omdbapi.com/apikey.aspx)
+3. Create a `.env` file in the project root:
+   ```
+   TMDB_API_KEY=your_tmdb_key_here
+   OMDB_API_KEY=your_omdb_key_here
+   ```
+4. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+5. Run it (two options):
+
+   **Option A — one click (Windows):**
+   ```
+   run_app.bat
+   ```
+   Starts the API server and the frontend automatically.
+
+   **Option B — manual (two terminals):**
+   ```bash
+   # Terminal 1
+   python api_server.py
+
+   # Terminal 2
+   streamlit run app.py
+   ```
+
+## Key design decisions
+
+- **No local dataset** — always current, no stale data, no storage overhead.
+- **Filters-first UI** — genre/rating/year/count are the primary controls;
+  free-text search is optional and secondary, not the main interaction.
+- **Word-level keyword search** — TMDB keyword tags are single concepts
+  ("jungle," "heist"), so multi-word queries are split and searched
+  term-by-term rather than as one literal phrase.
+- **Blended ranking, not pure text similarity** — prevents obscure
+  keyword-matching titles from beating genuinely relevant, well-known
+  movies.
+- **Capped + parallelized enrichment** — only the best-ranked shortlist
+  gets real IMDb lookups, and those run concurrently, keeping searches
+  fast despite each lookup needing two external API calls.
+- **No fake/mocked data** — ratings, posters, overviews, and streaming
+  availability are all real, live API data.
+
+## Example queries that work well
+
+- "jungle setting survival"
+- "time travel twist ending"
+- "heist movie clever villain"
+- "detective solving a murder"
+- "movie with Tom Hanks"
 
 ## Future Improvements
 
-- Hybrid model combining item-based CF and SVD scores
-- Content-based filtering using genre/metadata for true cold-start movies
-- Hyperparameter tuning for SVD (grid search on `n_factors`, `lr_all`, `reg_all`)
-- Deploy the Streamlit app (Streamlit Community Cloud) for a live demo link
+- Local response caching (e.g. `requests-cache`) to cut repeated API calls
+- "Surprise me" random-discovery mode within active filters
+- TV show support alongside movies
+- Public deployment (Streamlit Community Cloud) with API keys as app secrets
