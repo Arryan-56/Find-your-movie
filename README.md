@@ -134,7 +134,11 @@ find-your-movie/
 - "heist movie clever villain"
 - "detective solving a murder"
 - "movie with Tom Hanks"
+  
+## Screenshots
 
+![Filter UI](Screenshot 2026-07-31 084131.png)
+![Search results](Screenshot 2026-07-31 084313.png)
 ## Future Improvements
 
 - Local response caching (e.g. `requests-cache`) to cut repeated API calls
